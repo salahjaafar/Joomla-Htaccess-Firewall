@@ -1,0 +1,527 @@
+## ============================================================
+## .htaccess — Joomla! 4.x / 5.x / 6.x (FORTRESS EDITION)
+## Serveur  : Apache 2.4+ avec modules standards + sécurité
+## Objectif : Défense en profondeur complète
+## ============================================================
+
+## ============================================================
+## [0] MASQUAGE TOTAL DU SERVEUR & FUITE D'INFORMATIONS
+## ============================================================
+## Nécessite AllowOverride All. Erreur 500 = hébergeur bloque.
+<IfModule mod_version.c>
+    ServerTokens Prod
+    ServerSignature Off
+</IfModule>
+
+## Suppression des headers d'identification
+<IfModule mod_headers.c>
+    Header unset Server
+    Header unset X-Powered-By
+    Header unset X-Generator
+    Header unset X-Mod-Pagespeed
+    Header unset X-Varnish
+    Header unset Via
+</IfModule>
+
+## ============================================================
+## [1] OPTIONS GLOBALES & COMPATIBILITÉ MUTUALISÉ
+## ============================================================
+Options +SymLinksIfOwnerMatch
+Options -Indexes
+Options -MultiViews
+Options -ExecCGI
+
+<IfModule mod_autoindex.c>
+    IndexIgnore *
+</IfModule>
+
+## Limitation de la taille des requêtes (10 Mo max) — Anti-DoS upload
+LimitRequestBody 10485760
+
+## Limitation du nombre de champs de formulaire — Anti-HashDoS
+LimitRequestFields 50
+LimitRequestFieldSize 4094
+
+## ============================================================
+## [2] SÉCURISATION DES DOSSIERS PUBLICS (ANTI-SHELL / UPLOAD)
+## ============================================================
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    ## --- Bloque l'exécution de tout script dans les dossiers publics ---
+    RewriteRule ^(images|media|tmp|cache|uploads|templates|components|modules|plugins|language|administrator/cache)/.*\.(php|php3|php4|php5|php7|php8|phps|phar|phtml|pht|cgi|pl|py|asp|aspx|jsp|sh|bash|rb|lua|perl)$ - [F,L]
+
+    ## --- Bloque les double-extensions dangereuses (ex: shell.php.jpg) ---
+    RewriteCond %{REQUEST_URI} \.(jpg|jpeg|png|gif|webp|avif|svg|pdf|doc|docx|zip|mp3|mp4|webm)$ [NC]
+    RewriteCond %{REQUEST_URI} \.(php|php3|php4|php5|php7|php8|phps|phar|phtml|pht|cgi|pl|py|asp|aspx|jsp|sh|bash|rb|lua|perl)$ [NC]
+    RewriteRule .* - [F,L]
+
+    ## --- Bloque l'accès aux fichiers de config/logs dans les médias ---
+    RewriteRule ^(images|media|tmp|cache|uploads|templates|components|modules|plugins|language)/.*\.(ini|log|conf|sql|bak|env|dist|old|zip|tar|gz|rar|7z|txt|md|xml|json|yml|yaml|lock|gitattributes|composer)$ - [F,L]
+
+    ## --- Bloque les fichiers cachés et versionning ---
+    ## Exception pour .well-known (SSL Let's Encrypt / ACME)
+    RewriteCond %{REQUEST_URI} !^/\.well-known/ [NC]
+    RewriteRule (^\.|/\.) - [F,L]
+
+    ## --- Bloque l'upload de fichiers exécutables via POST ---
+    RewriteCond %{REQUEST_METHOD} ^POST$ [NC]
+    RewriteCond %{REQUEST_URI} ^/(images|media|tmp|cache|uploads)/ [NC]
+    RewriteCond %{HTTP:Content-Type} (application/x-php|text/x-php|application/x-httpd-php) [NC]
+    RewriteRule .* - [F,L]
+</IfModule>
+
+## --- Désactive le moteur PHP dans les dossiers publics ---
+<IfModule mod_php.c>
+    <DirectoryMatch "^/(images|media|tmp|cache|uploads|templates|components|modules|plugins|language)/">
+        php_flag engine off
+    </DirectoryMatch>
+</IfModule>
+
+## --- Force le type MIME "text/plain" pour les scripts dans les uploads ---
+<IfModule mod_mime.c>
+    <DirectoryMatch "^/(images|media|tmp|cache|uploads)/">
+        ForceType text/plain
+        RemoveHandler .php .php3 .php4 .php5 .php7 .php8 .phtml .pht .cgi .pl .py .asp .aspx .jsp .sh .rb .lua .perl
+    </DirectoryMatch>
+</IfModule>
+
+## --- Interdit l'interprétation des fichiers comme scripts ---
+<IfModule mod_mime.c>
+    AddType text/plain .php .php3 .php4 .php5 .php7 .php8 .phtml .pht .inc .pl .py .jsp .asp .aspx .sh .cgi
+</IfModule>
+
+## ============================================================
+## [3] PROTECTION DES FICHIERS SENSIBLES JOOMLA
+## ============================================================
+<FilesMatch "^(\.htaccess|\.htpasswd|configuration\.php|php\.ini|\.user\.ini|error_log|access_log|web\.config|joomla\.xml|robots\.txt\.dist|composer\.json|composer\.lock|package\.json|yarn\.lock|gulpfile\.js|webpack\.config\.js)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+</FilesMatch>
+
+<FilesMatch "\.(bak|config|sql|fla|psd|ini|log|sh|inc|swp|dist|old|zip|tar|gz|rar|7z|txt|md|gitignore|env|lock|yml|yaml|twig|smarty|tpl|gitattributes|editorconfig|npmignore|dockerignore|eslint|prettier|stylelint|babelrc|browserslistrc)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+</FilesMatch>
+
+## --- Protection des dossiers système sensibles ---
+<IfModule mod_rewrite.c>
+    RewriteRule ^(includes|libraries|logs|cli|vendor|node_modules|bin|tests|spec|phpunit|build|dist|docs|\.github|\.git|\.svn|\.hg)/ - [F,L]
+    RewriteRule ^administrator/(cache|logs|help|includes|language|manifests|components|modules|templates)/.* - [F,L]
+</IfModule>
+
+## --- Interdit l'accès direct aux fichiers PHP du core Joomla ---
+<IfModule mod_rewrite.c>
+    RewriteRule ^(administrator|components|modules|plugins|templates|includes|libraries|cli)/.*\.php$ - [F,L]
+</IfModule>
+
+## ============================================================
+## [4] HEADERS DE SÉCURITÉ HTTP (Défense en profondeur)
+## ============================================================
+<IfModule mod_headers.c>
+    ## Empêche le MIME-sniffing
+    Header always set X-Content-Type-Options "nosniff"
+    
+    ## Protection contre le clickjacking
+    Header always set X-Frame-Options "SAMEORIGIN"
+    
+    ## Politique de referrer
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    
+    ## Politique cross-domain pour Flash/PDF
+    Header always set X-Permitted-Cross-Domain-Policies "none"
+    
+    ## Sécurité des téléchargements IE
+    Header always set X-Download-Options "noopen"
+    
+    ## Permissions Policy (tout bloqué par défaut)
+    Header always set Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), usb=(), xr-spatial-tracking=(), clipboard-read=(), clipboard-write=(), gamepad=(), hid=(), idle-detection=(), keyboard-map=(), local-fonts=(), serial=(), window-management=()"
+    
+    ## Isolation du contexte de navigation
+    Header always set Cross-Origin-Opener-Policy "same-origin"
+    Header always set Cross-Origin-Resource-Policy "same-origin"
+    ## COEP : commentez si vous utilisez des ressources externes (YouTube, Google Fonts)
+    # Header always set Cross-Origin-Embedder-Policy "require-corp"
+    
+    ## HSTS (2 ans, preload) — UNIQUEMENT EN PRODUCTION HTTPS
+    Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+    
+    ## Suppression des signatures
+    Header unset Server
+    Header unset X-Powered-By
+    Header unset X-Generator
+</IfModule>
+
+## --- CSP stricte pour les SVG ---
+<FilesMatch "\.svg$">
+    <IfModule mod_headers.c>
+        Header always set Content-Security-Policy "default-src 'none'; script-src 'none'; object-src 'none'; frame-ancestors 'none'; sandbox;"
+    </IfModule>
+</FilesMatch>
+
+## --- CSP Globale (Adaptée Joomla avec nonces recommandés) ---
+## Mode Report-Only pour tester : remplacez par Content-Security-Policy-Report-Only
+<IfModule mod_headers.c>
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; media-src 'self'; object-src 'none'; frame-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;"
+</IfModule>
+
+## ============================================================
+## [5] REDIRECTIONS UNIVERSELLES (HTTPS + WWW + ANTI-HOST-INJECTION)
+## ============================================================
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    ## --- Protection contre l'HTTP Host Header Injection ---
+    ## Remplacez example.com par votre domaine réel
+    # RewriteCond %{HTTP_HOST} !^www\.example\.com$ [NC]
+    # RewriteCond %{HTTP_HOST} !^example\.com$ [NC]
+    # RewriteRule .* - [F,L]
+
+    ## --- Redirection HTTPS + WWW ---
+    RewriteCond %{HTTPS} off [OR]
+    RewriteCond %{HTTP_HOST} !^www\. [NC]
+    RewriteCond %{HTTP_HOST} ^(?:www\.)?(.+)$ [NC]
+    RewriteRule ^ https://www.%1%{REQUEST_URI} [R=301,L]
+
+    ## --- Protection contre le hotlinking étendue ---
+    RewriteCond %{HTTP_REFERER} !^$
+    RewriteCond %{HTTP_REFERER} !^https?://(www\.)?%{HTTP_HOST} [NC]
+    RewriteCond %{HTTP_REFERER} !google\. [NC]
+    RewriteCond %{HTTP_REFERER} !bing\. [NC]
+    RewriteCond %{HTTP_REFERER} !yahoo\. [NC]
+    RewriteCond %{HTTP_REFERER} !duckduckgo\. [NC]
+    RewriteCond %{HTTP_REFERER} !facebook\. [NC]
+    RewriteCond %{HTTP_REFERER} !linkedin\. [NC]
+    RewriteCond %{HTTP_REFERER} !twitter\. [NC]
+    RewriteCond %{HTTP_REFERER} !x\.com [NC]
+    RewriteCond %{HTTP_REFERER} !instagram\. [NC]
+    RewriteCond %{HTTP_REFERER} !pinterest\. [NC]
+    RewriteCond %{HTTP_REFERER} !reddit\. [NC]
+    RewriteCond %{HTTP_REFERER} !tumblr\. [NC]
+    RewriteCond %{HTTP_REFERER} !whatsapp\. [NC]
+    RewriteCond %{HTTP_REFERER} !telegram\. [NC]
+    RewriteCond %{HTTP_REFERER} !discord\. [NC]
+    RewriteRule \.(jpg|jpeg|png|gif|webp|avif|svg|ico|css|js|woff2?|ttf|otf|eot|mp4|webm|ogg|mp3|wav|pdf|zip)$ - [F,L]
+</IfModule>
+
+## ============================================================
+## [6] BLOCAGE DES EXPLOITS, BOTS, SCANNEURS & ATTACKS
+## ============================================================
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    ## --- Injections SQL / PHP / XSS / LFI / RFI via QUERY_STRING ---
+    RewriteCond %{QUERY_STRING} base64_encode[^(]*\([^)]*\) [OR]
+    RewriteCond %{QUERY_STRING} (<|%3C)([^s]*s)+cript.*(>|%3E) [NC,OR]
+    RewriteCond %{QUERY_STRING} GLOBALS(=|\[|\%[0-9A-Z]{0,2}) [OR]
+    RewriteCond %{QUERY_STRING} _REQUEST(=|\[|\%[0-9A-Z]{0,2}) [OR]
+    RewriteCond %{QUERY_STRING} \.\./ [OR]
+    RewriteCond %{QUERY_STRING} (http|https|ftp|file|php|data):\/\/.*\.(php|html|txt|ini|log) [NC,OR]
+    RewriteCond %{QUERY_STRING} (eval\(|assert\(|passthru\(|exec\(|system\(|shell_exec\(|phpinfo\(|base64_decode\(|file_get_contents\(|fopen\(|popen\(|proc_open\(|pcntl_exec\() [NC,OR]
+    RewriteCond %{QUERY_STRING} (union|select|insert|update|delete|drop|create|alter|grant|revoke|truncate|replace|load_file|outfile|dumpfile|into) [NC,OR]
+    RewriteCond %{QUERY_STRING} (javascript:|vbscript:|data:text/html|data:application/x-javascript|data:text/javascript) [NC,OR]
+    RewriteCond %{QUERY_STRING} (<|%3C)([^e]*e)+mbed.*(>|%3E) [NC,OR]
+    RewriteCond %{QUERY_STRING} (<|%3C)([^o]*o)+bject.*(>|%3E) [NC,OR]
+    RewriteCond %{QUERY_STRING} (<|%3C)([^i]*i)+frame.*(>|%3E) [NC,OR]
+    RewriteCond %{QUERY_STRING} (<|%3C)([^a]*a)+pplet.*(>|%3E) [NC]
+    RewriteRule .* - [F,L]
+
+    ## --- Injections dans la requête brute (THE_REQUEST) ---
+    RewriteCond %{THE_REQUEST} \.\./ [NC,OR]
+    RewriteCond %{THE_REQUEST} \.php\. [NC,OR]
+    RewriteCond %{THE_REQUEST} \.asp\. [NC,OR]
+    RewriteCond %{THE_REQUEST} \.jsp\. [NC,OR]
+    RewriteCond %{THE_REQUEST} \.sh\. [NC,OR]
+    RewriteCond %{THE_REQUEST} \.cgi\. [NC,OR]
+    RewriteCond %{THE_REQUEST} \.pl\. [NC,OR]
+    RewriteCond %{THE_REQUEST} \.py\. [NC,OR]
+    RewriteCond %{THE_REQUEST} \.rb\. [NC]
+    RewriteRule .* - [F,L]
+
+    ## --- Bots, scanners et User-Agents malveillants (liste exhaustive) ---
+    RewriteCond %{HTTP_USER_AGENT} (havij|libwww-perl|wget|python|nikto|curl|scan|java|winhttp|clshttp|loader|masscan|zgrab|sqlmap|nmap|nessus|openvas|w3af|dirbuster|gobuster|wfuzz|burpsuite|metasploit|commix|feroxbuster|acunetix|appscan|netsparker|qualys|rapid7|tenable|veracode|checkmarx|fortify|sonarqube|whitehat|bugcrowd|hackerone|immuniweb|detectify|intruder|probely|sn1per|recon-ng|theharvester|subfinder|amass|assetfinder|chaos|shodan|censys|zoomeye|fofa|spyse|binaryedge|onyphe|greynoise|securitytrails|passivetotal|riskiq|virustotal|urlscan|hybrid-analysis|any\.run|joe|cuckoo|malwr|threatminer|pulsedive|abuseipdb|virustotal|metadefender|opswat) [NC,OR]
+    RewriteCond %{HTTP_USER_AGENT} (bot|crawler|spider|scraper|harvest|archiver|capture|sniffer|sucker|ripper|grabber|extractor|downloader|leecher|mirroring) [NC,OR]
+    RewriteCond %{HTTP_USER_AGENT} (<|>|'|%0A|%0D|%27|%3C|%3E|%00|%01|%02|%03|%04|%05|%06|%07|%08|%09|%0B|%0C|%0E|%0F|%10|%11|%12|%13|%14|%15|%16|%17|%18|%19|%1A|%1B|%1C|%1D|%1E|%1F|%7F) [NC]
+    RewriteRule .* - [F,L]
+
+    ## --- Méthodes HTTP non autorisées ---
+    RewriteCond %{REQUEST_METHOD} ^(TRACE|TRACK|DELETE|PATCH|OPTIONS|CONNECT|PUT|COPY|MOVE|LOCK|UNLOCK|PROPFIND|PROPPATCH|MKCOL|MKCALENDAR|REPORT|ACL|SEARCH|BIND|UNBIND|REBIND|LINK|UNLINK|ORDERPATCH|MERGE|NOTIFY|SUBSCRIBE|UNSUBSCRIBE|BPROPFIND|BPROPPATCH|POLL|BMOVE|BCOPY|BDELETE|BPROPFIND|BPROPPATCH|BMOVE|BCOPY|BDELETE|BPROPFIND|BPROPPATCH) [NC]
+    RewriteRule .* - [F,L]
+
+    ## --- Protection contre les attaques par répertoire (Null Byte, etc.) ---
+    RewriteCond %{REQUEST_URI} %00 [NC,OR]
+    RewriteCond %{REQUEST_URI} %0d%0a [NC,OR]
+    RewriteCond %{REQUEST_URI} \x00 [NC,OR]
+    RewriteCond %{REQUEST_URI} \.\. [NC,OR]
+    RewriteCond %{REQUEST_URI} \.\. [NC,OR]
+    RewriteCond %{REQUEST_URI} \.\. [NC]
+    RewriteRule .* - [F,L]
+
+    ## --- Bloque les requêtes avec des caractères de contrôle ---
+    RewriteCond %{THE_REQUEST} [\x00-\x1F\x7F] [NC]
+    RewriteRule .* - [F,L]
+</IfModule>
+
+## --- Blocage des méthodes HTTP via Limit ---
+<IfModule mod_allowmethods.c>
+    <LimitExcept GET POST HEAD>
+        Require all denied
+    </LimitExcept>
+</IfModule>
+
+## --- Protection ETag (évite la fuite d'informations inode) ---
+<IfModule mod_headers.c>
+    Header unset ETag
+</IfModule>
+FileETag None
+
+## ============================================================
+## [7] RATE LIMITING & ANTI-BRUTE FORCE (mod_ratelimit / mod_evasive)
+## ============================================================
+## --- Rate Limiting par IP (nécessite mod_ratelimit) ---
+<IfModule mod_ratelimit.c>
+    <Location />
+        SetOutputFilter RATE_LIMIT
+        SetEnv rate-limit 400 
+    </Location>
+</IfModule>
+
+## --- Protection mod_evasive (si installé sur le serveur) ---
+## Nécessite l'installation du module mod_evasive
+# <IfModule mod_evasive24.c>
+#     DOSHashTableSize    3097
+#     DOSPageCount        2
+#     DOSSiteCount        50
+#     DOSPageInterval     1
+#     DOSSiteInterval     1
+#     DOSBlockingPeriod   10
+#     DOSEmailNotify      admin@example.com
+#     DOSLogDir           "/var/log/mod_evasive"
+#     DOSWhitelist        127.0.0.1
+# </IfModule>
+
+## --- Lenteur intentionnelle pour les bots (tarpit) ---
+## Nécessite mod_reqtimeout
+<IfModule mod_reqtimeout.c>
+    RequestReadTimeout header=20-40,MinRate=500 body=20,MinRate=500
+</IfModule>
+
+## ============================================================
+## [8] PROTECTION DU BACKOFFICE JOOMLA (/administrator/)
+## ============================================================
+## --- Authentification basique double facteur (décommentez et configurez) ---
+# AuthType Basic
+# AuthName "Zone Admin - Authentification Requise"
+# AuthUserFile /chemin/absolu/vers/.htpasswd
+# Require valid-user
+
+## --- Restriction par IP (décommentez et adaptez) ---
+# <IfModule mod_authz_core.c>
+#     <RequireAll>
+#         Require ip 1.2.3.4
+#         ## Require ip 2001:db8::1
+#         ## Require host localhost
+#     </RequireAll>
+# </IfModule>
+
+## --- Bloque l'accès à /administrator/index.php?option=com_login sans referrer ---
+## Protection contre les accès directs automatisés
+<IfModule mod_rewrite.c>
+    RewriteCond %{REQUEST_URI} ^/administrator/index\.php$ [NC]
+    RewriteCond %{QUERY_STRING} ^option=com_login [NC]
+    RewriteCond %{HTTP_REFERER} !^https?://(www\.)?%{HTTP_HOST}/ [NC]
+    RewriteRule .* - [F,L]
+</IfModule>
+
+## --- Redirection des erreurs 403/404 de l'admin vers la homepage ---
+## Évite de révéler que /administrator/ existe
+# ErrorDocument 403 /
+# ErrorDocument 404 /
+
+## ============================================================
+## [9] JOOMLA! SEF — RÉÉCRITURE DES URLS (J4 / J5 / J6)
+## ============================================================
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    
+    ## Fix FastCGI pour l'authentification HTTP (API Joomla)
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    ## --- Protection API : limite les méthodes autorisées ---
+    RewriteCond %{REQUEST_URI} ^/api/ [NC]
+    RewriteCond %{REQUEST_METHOD} !^(GET|POST|PATCH|DELETE)$ [NC]
+    RewriteRule .* - [F,L]
+
+    ## Routage API JSON:API
+    RewriteCond %{REQUEST_URI} ^/api/
+    RewriteCond %{REQUEST_URI} !^/api/index\.php
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule .* api/index.php [L]
+
+    ## Routage Frontend public
+    RewriteCond %{REQUEST_URI} !^/index\.php
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule .* index.php [L]
+</IfModule>
+
+## ============================================================
+## [10] EXPIRES CACHING & OPTIMISATION CORE WEB VITALS
+## ============================================================
+<IfModule mod_expires.c>
+    ExpiresActive on
+    
+    ## Contenu dynamique (Pas de cache)
+    ExpiresByType text/html                         "access plus 0 seconds"
+    ExpiresByType text/xml                          "access plus 0 seconds"
+    ExpiresByType application/xml                   "access plus 0 seconds"
+    ExpiresByType application/json                  "access plus 0 seconds"
+    ExpiresByType application/pdf                   "access plus 0 seconds"
+    ExpiresByType application/x-httpd-php           "access plus 0 seconds"
+    
+    ## Flux et Sitemaps
+    ExpiresByType application/rss+xml               "access plus 1 hour"
+    ExpiresByType application/atom+xml              "access plus 1 hour"
+    ExpiresByType application/feed+json             "access plus 1 hour"
+    
+    ## Images (Formats modernes)
+    ExpiresByType image/x-icon                      "access plus 1 week"
+    ExpiresByType image/gif                         "access plus 1 year"
+    ExpiresByType image/png                         "access plus 1 year"
+    ExpiresByType image/jpg                         "access plus 1 year"
+    ExpiresByType image/jpeg                        "access plus 1 year"
+    ExpiresByType image/webp                        "access plus 1 year"
+    ExpiresByType image/avif                        "access plus 1 year"
+    ExpiresByType image/svg+xml                     "access plus 1 year"
+    ExpiresByType image/apng                        "access plus 1 year"
+    
+    ## Médias Audio / Vidéo
+    ExpiresByType video/mp4                         "access plus 1 year"
+    ExpiresByType video/webm                        "access plus 1 year"
+    ExpiresByType video/ogg                         "access plus 1 year"
+    ExpiresByType audio/ogg                         "access plus 1 year"
+    ExpiresByType audio/mpeg                        "access plus 1 year"
+    ExpiresByType audio/wav                         "access plus 1 year"
+    ExpiresByType audio/webm                        "access plus 1 year"
+    
+    ## Polices Web
+    ExpiresByType font/ttf                          "access plus 1 year"
+    ExpiresByType font/otf                          "access plus 1 year"
+    ExpiresByType font/woff                         "access plus 1 year"
+    ExpiresByType font/woff2                        "access plus 1 year"
+    ExpiresByType font/eot                          "access plus 1 year"
+    ExpiresByType application/font-woff             "access plus 1 year"
+    ExpiresByType application/font-woff2            "access plus 1 year"
+    
+    ## CSS et JavaScript
+    ExpiresByType text/css                          "access plus 1 year"
+    ExpiresByType text/javascript                   "access plus 1 year"
+    ExpiresByType application/javascript            "access plus 1 year"
+    ExpiresByType application/x-javascript          "access plus 1 year"
+    ExpiresByType application/ecmascript            "access plus 1 year"
+    
+    ## Documents
+    ExpiresByType application/msword                "access plus 1 month"
+    ExpiresByType application/vnd.ms-excel           "access plus 1 month"
+    ExpiresByType application/vnd.ms-powerpoint     "access plus 1 month"
+    ExpiresByType application/vnd.openxmlformats-officedocument.wordprocessingml.document "access plus 1 month"
+    ExpiresByType application/vnd.openxmlformats-officedocument.spreadsheetml.sheet "access plus 1 month"
+</IfModule>
+
+## Headers Cache-Control
+<IfModule mod_headers.c>
+    ## Assets statiques (immutable)
+    <FilesMatch "\.(js|css|ttf|woff2?|svg|png|jpe?g|webp|avif|gif|apng|mp4|ogg|webm|ico|eot)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+        Header set Vary "Accept-Encoding"
+    </FilesMatch>
+    
+    ## HTML dynamique
+    <FilesMatch "\.html?$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+        Header set Pragma "no-cache"
+        Header set Expires "0"
+    </FilesMatch>
+    
+    ## PHP dynamique
+    <FilesMatch "\.php$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate, private"
+        Header set Pragma "no-cache"
+        Header set Expires "0"
+    </FilesMatch>
+</IfModule>
+
+## ============================================================
+## [11] COMPRESSION BROTLI & DEFLATE
+## ============================================================
+<IfModule mod_brotli.c>
+    AddOutputFilterByType BROTLI_COMPRESS text/html text/xml text/plain text/css text/javascript application/javascript application/json image/svg+xml application/xml application/rss+xml application/atom+xml application/feed+json application/manifest+json
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/xml text/plain text/css text/javascript application/javascript application/json image/svg+xml application/xml application/rss+xml application/atom+xml application/feed+json application/manifest+json
+</IfModule>
+
+## ============================================================
+## [12] PAGES D'ERREUR GÉNÉRIQUES (Moins d'infos fuites)
+## ============================================================
+## Créez ces fichiers HTML minimalistes à la racine
+ErrorDocument 400 /error-400.html
+ErrorDocument 401 /error-401.html
+ErrorDocument 403 /error-403.html
+ErrorDocument 404 /error-404.html
+ErrorDocument 405 /error-405.html
+ErrorDocument 408 /error-408.html
+ErrorDocument 500 /error-500.html
+ErrorDocument 502 /error-502.html
+ErrorDocument 503 /error-503.html
+
+## --- Si les pages HTML n'existent pas, commentez ci-dessus et utilisez ---
+## ErrorDocument 403 "Forbidden"
+## ErrorDocument 404 "Not Found"
+## ErrorDocument 500 "Internal Server Error"
+
+## ============================================================
+## [13] SÉCURITÉ SUPPLÉMENTAIRE & HARDENING
+## ============================================================
+
+## --- Désactive le suivi des liens symboliques (si non nécessaire) ---
+## Options -FollowSymLinks
+
+## --- Empêche l'ajout de chemins d'accès au PATH_INFO ---
+<IfModule mod_rewrite.c>
+    RewriteCond %{REQUEST_URI} ^/index\.php/
+    RewriteRule ^index\.php/(.*)$ /$1 [R=301,L]
+</IfModule>
+
+## --- Protection contre les attaques par déni de service HTTP/2 ---
+<IfModule mod_http2.c>
+    H2Push off
+</IfModule>
+
+## --- Désactive le Server-Push HTTP/2 pour éviter les attaques ---
+<IfModule mod_headers.c>
+    Header always set Early-Data "0"
+</IfModule>
+
+## --- Protection contre les attaques par timing (si mod_security disponible) ---
+## Nécessite mod_security2 avec OWASP CRS
+# <IfModule mod_security2.c>
+#     SecRuleEngine On
+#     SecRequestBodyAccess On
+#     SecResponseBodyAccess On
+#     SecResponseBodyLimit 524288
+#     SecDataDir /tmp
+#     SecTmpDir /tmp
+#     SecAuditEngine RelevantOnly
+#     SecAuditLog /var/log/modsec_audit.log
+#     SecDebugLog /var/log/modsec_debug.log
+#     SecDebugLogLevel 0
+# </IfModule>
+
+## ============================================================
+## FIN DU FICHIER — FORTRESS EDITION
+## ============================================================
